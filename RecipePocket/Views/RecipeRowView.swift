@@ -25,7 +25,7 @@ struct RecipeRowView: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 Button(action: actions.open) {
                     RecipeTitleText(recipe: recipe)
                         .multilineTextAlignment(.leading)
@@ -52,7 +52,8 @@ struct RecipeRowView: View {
                 .accessibilityLabel("「\(recipe.displayTitle)」の操作")
             }
         }
-        .padding(.vertical, 4)
+        // 1画面に入る行を増やすため、上下の余白を既定より小さくする。左右は検索欄の端にそろえる
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
         .swipeActions(edge: .trailing) {
             Button("削除", systemImage: "trash", role: .destructive, action: actions.delete)
             Button("編集", systemImage: "pencil", action: actions.edit)
