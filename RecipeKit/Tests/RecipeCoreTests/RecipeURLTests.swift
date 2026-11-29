@@ -8,6 +8,10 @@ struct RecipeURLValidationTests {
         ("  http://example.com/a?b=1#c \n", "http://example.com/a?b=1#c"),
         ("HTTPS://Example.COM:8443/Path", "HTTPS://Example.COM:8443/Path"),
         ("https://例え.jp/カレー", "https://例え.jp/カレー"),
+        ("https://www.日本語.jp:8443/a?b=1#c", "https://www.日本語.jp:8443/a?b=1#c"),
+        ("https://例え.テスト/", "https://例え.テスト/"),
+        ("https://xn--r8jz45g.jp/", "https://xn--r8jz45g.jp/"),
+        ("https://ｅｘａｍｐｌｅ.com/レシピ", "https://ｅｘａｍｐｌｅ.com/レシピ"),
     ])
     func accepts(input: String, expected: String) {
         #expect(RecipeURL.validate(input) == .success(expected))
@@ -44,6 +48,22 @@ struct RecipeURLValidationTests {
         ("https://2130706433/", .ipAddress),
     ])
     func rejects(input: String, expected: RecipeURLError) {
+        #expect(RecipeURL.validate(input) == .failure(expected))
+    }
+
+    @Test("全角の数字・英字・句点で書いたホストは、接続先になる半角の表記で判定して拒否する", arguments: [
+        ("http://１２７.０.０.１/", RecipeURLError.ipAddress),
+        ("https://１９２.１６８.０.１:8443/a", .ipAddress),
+        ("https://１２７.0。0.１/", .ipAddress),
+        ("https://０ｘ７ｆ.0.0.１/", .ipAddress),
+        ("https://127.0.0.1％2e/", .ipAddress),
+        ("https://ＡＰＰ.ＬＯＣＡＬＨＯＳＴ/", .internalHost),
+        ("https://ｐｒｉｎｔｅｒ.ｌｏｃａｌ/", .internalHost),
+        ("https://wiki.ｃｏｒｐ/", .internalHost),
+        ("https://printer.example。local/", .internalHost),
+        ("https://example.１２３/", .invalidFormat),
+    ])
+    func rejectsNormalizedHost(input: String, expected: RecipeURLError) {
         #expect(RecipeURL.validate(input) == .failure(expected))
     }
 }
