@@ -48,19 +48,33 @@ cp Config/Local.example.xcconfig Config/Local.xcconfig
 
 ## 更新の版を出す
 
-公開した後に新しい版を出すときの作業。1.0.2 はこの手順で出した。
+公開した後に新しい版を出すときの作業。
 
 | 順 | 作業 | 確かめること |
 | --- | --- | --- |
 | 1 | `RecipePocket.xcodeproj` の `MARKETING_VERSION`（版）と `CURRENT_PROJECT_VERSION`（ビルド番号）を、Debug・Release の両方で上げる。[App Store に入れる内容](app-store-listing.md) の「このバージョンの最新情報」に文面を足す。PR にしてマージする | 版とビルド番号が、App Store Connect にあるものより大きい |
-| 2 | マージした後の main で、下のコマンドでアーカイブを作り、App Store Connect へアップロードする。Xcode の Product > Archive と Organizer でも同じことができる | 2つのコマンドが成功し、App Store Connect でビルドを選べる |
+| 2 | マージした後の main で、下のコマンドでアーカイブを作り、App Store Connect へアップロードする。Xcode の Product > Archive と Organizer でも同じことができる | 3つのコマンドが成功し、App Store Connect でビルドを選べる |
 | 3 | App Store Connect で新しい版を作り（作ってあればそれを使う）、最新情報の文面を入れ、アップロードしたビルドを選んで、審査に提出する。画面が変わったときは、スクリーンショットも入れ替える | 版・ビルド番号・文面が手順1と合っている |
 | 4 | 審査の結果は Apple からのメールで届く。リリースの方法は手動にしているため、承認されて状態が「Pending Developer Release」になったら、「Release This Version」を押して公開する | App Store に新しい版が出た |
 
-リポジトリの直下で実行する。Team ID は `Config/Local.xcconfig` から読み、アーカイブなどの出力は一時ディレクトリに置く。
+リポジトリの直下で、順に実行する。出力は git で管理しない `build/release` に置くため、失敗したコマンドからやり直せる。
+
+アーカイブを作る。
 
 ```bash
-OUT=$(mktemp -d) && TEAM=$(awk -F' *= *' '/^DEVELOPMENT_TEAM/ {print $2}' Config/Local.xcconfig) && xcodebuild archive -project RecipePocket.xcodeproj -scheme RecipePocket -configuration Release -destination 'generic/platform=iOS' -archivePath "$OUT/RecipePocket.xcarchive" -allowProvisioningUpdates && /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' -c 'Add :destination string upload' -c 'Add :signingStyle string automatic' -c "Add :teamID string $TEAM" -c 'Add :manageAppVersionAndBuildNumber bool false' -c 'Add :uploadSymbols bool true' "$OUT/ExportOptions.plist" && xcodebuild -exportArchive -archivePath "$OUT/RecipePocket.xcarchive" -exportOptionsPlist "$OUT/ExportOptions.plist" -exportPath "$OUT/upload" -allowProvisioningUpdates
+xcodebuild archive -project RecipePocket.xcodeproj -scheme RecipePocket -configuration Release -destination 'generic/platform=iOS' -archivePath build/release/RecipePocket.xcarchive -allowProvisioningUpdates
+```
+
+アップロードの設定ファイルを作る。Team ID は `Config/Local.xcconfig` から読む。
+
+```bash
+rm -f build/release/ExportOptions.plist && /usr/libexec/PlistBuddy -c 'Add :method string app-store-connect' -c 'Add :destination string upload' -c 'Add :signingStyle string automatic' -c "Add :teamID string $(awk -F' *= *' '/^DEVELOPMENT_TEAM/ {print $2}' Config/Local.xcconfig)" -c 'Add :manageAppVersionAndBuildNumber bool false' -c 'Add :uploadSymbols bool true' build/release/ExportOptions.plist
+```
+
+App Store Connect へアップロードする。
+
+```bash
+xcodebuild -exportArchive -archivePath build/release/RecipePocket.xcarchive -exportOptionsPlist build/release/ExportOptions.plist -exportPath build/release/upload -allowProvisioningUpdates
 ```
 
 ## Web ページの公開
