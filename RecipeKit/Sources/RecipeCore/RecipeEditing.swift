@@ -36,10 +36,11 @@ public enum RecipeEditing {
         )
     }
 
-    /// URLを変えたときは、旧URLの共有・取得タイトルを消し、本人のタイトルとタグは残す
+    /// URLを変えたときは、旧URLの共有・取得タイトルを消し、本人のタイトルとタグは残す。
+    /// 重複判定で同じURLになる表記の違いは、同じページを指すため、URLの変更として扱わない
     public static func updated(_ recipe: Recipe, url: String, title: TitleInput, tags: [String], now: Date) -> Recipe {
         var result = recipe
-        let urlChanged = recipe.url != url
+        let urlChanged = !RecipeURL.isSame(recipe.url, url)
         (result.title, result.titleSource) = resolve(title, current: recipe)
         if urlChanged, title == .unchanged, recipe.titleSource == .shared || recipe.titleSource == .fetched {
             result.title = nil
@@ -56,7 +57,7 @@ public enum RecipeEditing {
 
     /// 取得の結果を反映する。取得中にURLやタイトルが変わった記録には反映しない
     public static func applying(_ outcome: TitleFetchOutcome, to recipe: Recipe, fetchedURL: String, now: Date) -> Recipe? {
-        guard recipe.url == fetchedURL, recipe.titleSource == .none, recipe.titleFetchState == .fetching else { return nil }
+        guard RecipeURL.isSame(recipe.url, fetchedURL), recipe.titleSource == .none, recipe.titleFetchState == .fetching else { return nil }
         var result = recipe
         switch outcome {
         case .fetched(let title):

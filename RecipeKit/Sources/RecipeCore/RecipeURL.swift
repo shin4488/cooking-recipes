@@ -96,6 +96,11 @@ public enum RecipeURL {
         return scheme + "://" + parts.host.lowercased() + (port.map { ":" + $0 } ?? "") + parts.rest
     }
 
+    /// 重複判定で同じURLになるか
+    public static func isSame(_ url: String, _ other: String) -> Bool {
+        duplicateKey(for: url) == duplicateKey(for: other)
+    }
+
     /// 小文字にそろえたホスト名。末尾のドットは除く
     public static func host(of url: String) -> String? {
         guard let parts = parse(url.trimmingCharacters(in: .whitespacesAndNewlines)), !parts.host.isEmpty else { return nil }

@@ -93,6 +93,16 @@ struct RecipeFormNoteTests {
         #expect(model.siteForTitleFetch?.id == "sirogohan")
     }
 
+    @Test("URLの表記だけを変えたときは、取得タイトルを消さず、保存後に取得するとも案内しない")
+    func notationChangeKeepsTitleInForm() {
+        let model = RecipeFormModel(editing: recipe(url: sirogohan, title: "肉じゃが", source: .fetched, state: .fetched), savedTags: [])
+        model.url = "https://WWW.SIROGOHAN.COM:443/recipe/nikujyaga/"
+        #expect(model.title == "肉じゃが")
+        #expect(!model.receivedTitleCleared)
+        #expect(model.siteForTitleFetch == nil)
+        #expect(model.makeOutput() == RecipeFormOutput(url: "https://WWW.SIROGOHAN.COM:443/recipe/nikujyaga/", title: .unchanged, tags: []))
+    }
+
     @Test("URLを変えて消えたタイトルを、同じ文字で入力し直したら、そのタイトルを保存する")
     func reenteredTitleIsSaved() {
         let model = RecipeFormModel(editing: recipe(url: sirogohan, title: "肉じゃが", source: .fetched, state: .fetched), savedTags: [])

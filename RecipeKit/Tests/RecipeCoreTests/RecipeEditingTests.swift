@@ -70,6 +70,32 @@ struct RecipeEditingTests {
         #expect(!updated.needsTitleFetch)
     }
 
+    @Test(
+        "スキーム・ホストの大小文字、既定ポートだけを変えたURLは同じURLとして扱い、取得タイトルと取得の状態を残す。URLは入力どおりに保存する",
+        arguments: [
+            "HTTPS://www.sirogohan.com/recipe/nikujyaga/",
+            "https://WWW.SIROGOHAN.COM/recipe/nikujyaga/",
+            "https://www.sirogohan.com:443/recipe/nikujyaga/",
+        ]
+    )
+    func notationChangeKeepsTitle(url: String) {
+        let original = recipe(url: supportedURL, title: "肉じゃが", source: .fetched, state: .fetched)
+        let updated = RecipeEditing.updated(original, url: url, title: .unchanged, tags: ["主菜"], now: edited)
+        #expect(updated.url == url)
+        #expect(updated.title == "肉じゃが")
+        #expect(updated.titleSource == .fetched)
+        #expect(updated.titleFetchState == .fetched)
+        #expect(!updated.needsTitleFetch)
+    }
+
+    @Test("パスの大小文字を変えたURLは別のURLとして扱い、取得タイトルを消して取得を待つ")
+    func pathCaseChangeIsAnotherURL() {
+        let original = recipe(url: supportedURL, title: "肉じゃが", source: .fetched, state: .fetched)
+        let updated = RecipeEditing.updated(original, url: "https://www.sirogohan.com/recipe/Nikujyaga/", title: .unchanged, tags: ["主菜"], now: edited)
+        #expect(updated.title == nil)
+        #expect(updated.needsTitleFetch)
+    }
+
     @Test("本人が空欄にしたら、その指定を守って自動取得しない")
     func userClearsTitle() {
         let original = recipe(url: supportedURL, title: "肉じゃが", source: .fetched, state: .fetched)
@@ -94,6 +120,15 @@ struct RecipeEditingTests {
         let result = RecipeEditing.applying(.refused(statusCode: 403, retryAfter: nil), to: fetching, fetchedURL: supportedURL, now: edited)
         #expect(result?.titleFetchState == .failed)
         #expect(result?.url == supportedURL)
+    }
+
+    @Test("取得中に、スキーム・ホストの大小文字、既定ポートだけを変えた記録には反映する")
+    func appliesAfterNotationChange() {
+        let fetching = recipe(url: "https://WWW.SIROGOHAN.COM:443/recipe/nikujyaga/", title: nil, source: .none, state: .fetching)
+        let result = RecipeEditing.applying(.fetched("肉じゃが"), to: fetching, fetchedURL: supportedURL, now: edited)
+        #expect(result?.title == "肉じゃが")
+        #expect(result?.titleFetchState == .fetched)
+        #expect(result?.url == fetching.url)
     }
 
     @Test("取得中にURLや本人のタイトルが変わった記録には反映しない")
