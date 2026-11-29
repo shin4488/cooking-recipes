@@ -104,4 +104,8 @@ extension ModelContext {
     func recipeRecord(_ id: UUID) throws -> RecipeRecord? {
         try fetch(FetchDescriptor<RecipeRecord>(predicate: #Predicate { $0.id == id })).first
     }
+
+    func trashedRecipeRecord(_ id: UUID) throws -> TrashedRecipeRecord? {
+        try fetch(FetchDescriptor<TrashedRecipeRecord>(predicate: #Predicate { $0.id == id })).first
+    }
 }

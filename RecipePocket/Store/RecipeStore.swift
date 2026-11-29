@@ -156,6 +156,8 @@ final class RecipeStore {
             analytics.log(.recipeRestored)
             reload()
             toasts.show("一覧に戻しました")
+            // タイトルの取得を待つままごみ箱へ移した記録を、戻したときに取得する
+            titleFetch.start()
         }
         return result
     }

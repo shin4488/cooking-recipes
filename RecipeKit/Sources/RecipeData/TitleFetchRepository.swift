@@ -66,7 +66,8 @@ public final class TitleFetchRepository {
         return .fetch(fetching, site)
     }
 
-    /// 取得の結果を反映する。拒否の応答なら、そのサイトへの取得を止める。取得中にURLや本人のタイトルが変わっていれば反映しない
+    /// 取得の結果を反映する。拒否の応答なら、そのサイトへの取得を止める。取得中にURLや本人のタイトルが変わっていれば反映しない。
+    /// 取得中にごみ箱へ移した記録には、ごみ箱の中で反映する。通信は済んでいて、戻したあとに取り直さないため
     @discardableResult
     public func finish(_ fetching: Recipe, site: SupportedSite, outcome: TitleFetchOutcome, now: Date = .now) -> Recipe? {
         if case .refused(_, let retryAfter) = outcome {
@@ -75,11 +76,14 @@ public final class TitleFetchRepository {
         return try? apply(outcome, to: fetching, now: now)
     }
 
-    /// 取得中のまま終了した記録を「取得失敗」にする。通信したかが分からないため、いつ起動しても取り直さない
+    /// 取得中のまま終了した記録を「取得失敗」にする。通信したかが分からないため、いつ起動しても取り直さない。
+    /// 取得中にごみ箱へ移した記録も対象にし、戻した記録が「取得中」のまま残らないようにする
     public func resetInterrupted() throws {
         let context = container.makeContext()
         let fetching = TitleFetchState.fetching.rawValue
-        let records = try context.fetch(FetchDescriptor<RecipeRecord>(predicate: #Predicate { $0.titleFetchStateValue == fetching }))
+        let listed = try context.fetch(FetchDescriptor<RecipeRecord>(predicate: #Predicate { $0.titleFetchStateValue == fetching }))
+        let trashed = try context.fetch(FetchDescriptor<TrashedRecipeRecord>(predicate: #Predicate { $0.titleFetchStateValue == fetching }))
+        let records: [any RecipeFields] = listed + trashed
         guard !records.isEmpty else { return }
         records.forEach { $0.titleFetchStateValue = TitleFetchState.failed.rawValue }
         try context.save()
@@ -119,7 +123,7 @@ public final class TitleFetchRepository {
 
     private func apply(_ outcome: TitleFetchOutcome, to fetching: Recipe, now: Date) throws -> Recipe? {
         let context = container.makeContext()
-        guard let record = try context.recipeRecord(fetching.id),
+        guard let record: any RecipeFields = try context.recipeRecord(fetching.id) ?? context.trashedRecipeRecord(fetching.id),
               let recipe = RecipeEditing.applying(outcome, to: record.recipe, fetchedURL: fetching.url, now: now)
         else { return nil }
         record.apply(recipe)
