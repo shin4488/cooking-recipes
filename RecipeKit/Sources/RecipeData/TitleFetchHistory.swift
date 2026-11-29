@@ -20,15 +20,18 @@ struct StoredTitleFetchHistory: TitleFetchHistory {
     let container: ModelContainer
 
     func lastAttempt(url: String) throws -> Date? {
-        try container.makeContext().fetch(FetchDescriptor<TitleFetchAttempt>(predicate: #Predicate { $0.url == url })).first?.attemptedAt
+        let key = RecipeURL.duplicateKey(for: url)
+        return try container.makeContext().fetch(FetchDescriptor<TitleFetchAttempt>(predicate: #Predicate { $0.url == key })).first?.attemptedAt
     }
 
+    /// 試行日時は、重複判定用にそろえたURLで持つ。表記だけが違うURLで、同じページに24時間以内にもう一度通信しないため
     func recordAttempt(url: String, at date: Date) throws {
+        let key = RecipeURL.duplicateKey(for: url)
         let context = container.makeContext()
-        if let attempt = try context.fetch(FetchDescriptor<TitleFetchAttempt>(predicate: #Predicate { $0.url == url })).first {
+        if let attempt = try context.fetch(FetchDescriptor<TitleFetchAttempt>(predicate: #Predicate { $0.url == key })).first {
             attempt.attemptedAt = date
         } else {
-            context.insert(TitleFetchAttempt(url: url, attemptedAt: date))
+            context.insert(TitleFetchAttempt(url: key, attemptedAt: date))
         }
         try context.save()
     }

@@ -292,6 +292,55 @@ struct TitleFetchRepositoryTests {
         #expect(try titleFetch.history.lastAttempt(url: "https://www.sirogohan.com/recipe/karaage/") == nil)
     }
 
+    @Test(
+        "試行日時は、スキーム・ホストの大小文字、既定ポートだけが違うURLを同じURLとして扱う",
+        arguments: [
+            "HTTPS://www.sirogohan.com/recipe/nikujyaga/",
+            "https://WWW.SIROGOHAN.COM/recipe/nikujyaga/",
+            "https://www.sirogohan.com:443/recipe/nikujyaga/",
+        ]
+    )
+    func attemptIgnoresNotation(variant: String) throws {
+        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
+        try titleFetch.history.recordAttempt(url: url, at: now)
+        #expect(try titleFetch.history.lastAttempt(url: variant) == now)
+
+        try titleFetch.history.recordAttempt(url: variant, at: now.addingTimeInterval(10))
+        #expect(try titleFetch.history.lastAttempt(url: url) == now.addingTimeInterval(10))
+        #expect(try titleFetch.history.lastAttempt(url: "https://www.sirogohan.com/recipe/Nikujyaga/") == nil)
+    }
+
+    @Test("取得したURLの表記だけを変えて保存しても、タイトルを残し、取得し直さない")
+    func notationEditKeepsFetchedTitle() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now)
+
+        let variant = "https://WWW.SIROGOHAN.COM:443/recipe/nikujyaga/"
+        let updated = try repository.update(id: recipe.id, url: variant, title: .unchanged, tags: [], now: now.addingTimeInterval(300))
+        #expect(updated.url == variant)
+        #expect(updated.title == "肉じゃが")
+        #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
+    }
+
+    @Test("24時間以内に、表記だけが違うURLで登録し直した記録は、通信せずに取得失敗にする")
+    func skipNotationVariantWithinInterval() throws {
+        let first = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        guard case .fetch = titleFetch.begin(first, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        try repository.moveToTrash(id: first.id, now: now)
+        try repository.deletePermanently(id: first.id)
+
+        let again = try repository.add(url: "https://WWW.SIROGOHAN.COM/recipe/nikujyaga/", title: .none, tags: [], now: now.addingTimeInterval(1_800))
+        #expect(titleFetch.begin(again, now: now.addingTimeInterval(1_800)) == .skipped)
+        #expect(try states()[again.id] == .failed)
+    }
+
     @Test("URLごとの最終試行日時は24時間保持し、拒否したサイトの停止は期限まで保持する")
     func purgeHistory() throws {
         let url = "https://www.sirogohan.com/recipe/nikujyaga/"
