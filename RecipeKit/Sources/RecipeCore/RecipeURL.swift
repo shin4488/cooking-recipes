@@ -64,17 +64,24 @@ public enum RecipeURL {
             guard let number = Int(port), (1...65_535).contains(number) else { return .failure(.invalidFormat) }
         }
 
-        let host = hostForChecks(parts.host)
-        guard isValidHostCharacters(host) else { return .failure(.invalidFormat) }
-        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
-        guard !labels.contains(where: \.isEmpty) else { return .failure(.invalidFormat) }
-        if labels.allSatisfy(isNumericLabel) { return .failure(.ipAddress) }
-        if let last = labels.last, isNumericLabel(last) { return .failure(.invalidFormat) }
-        if labels.count < 2 || internalSuffixes.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
-            return .failure(.internalHost)
-        }
-        guard URL(string: text) != nil else { return .failure(.invalidFormat) }
+        if let error = hostError(hostForChecks(parts.host)) { return .failure(error) }
+        // 全角の数字・英字・句点などは、URLとして開くときに半角に直る。接続先になるホストにも同じ判定をかける
+        guard let connected = URL(string: text)?.host(percentEncoded: false) else { return .failure(.invalidFormat) }
+        if let error = hostError(hostForChecks(connected)) { return .failure(error) }
         return .success(text)
+    }
+
+    /// 登録できないホストなら、その理由。小文字にそろえ、末尾のドットを除いたホストを渡す
+    private static func hostError(_ host: String) -> RecipeURLError? {
+        guard isValidHostCharacters(host) else { return .invalidFormat }
+        let labels = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard !labels.contains(where: \.isEmpty) else { return .invalidFormat }
+        if labels.allSatisfy(isNumericLabel) { return .ipAddress }
+        if let last = labels.last, isNumericLabel(last) { return .invalidFormat }
+        if labels.count < 2 || internalSuffixes.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            return .internalHost
+        }
+        return nil
     }
 
     /// 重複判定用の文字列。前後の空白、スキーム・ホストの大小文字、既定ポートだけをそろえる
