@@ -24,6 +24,9 @@ jobs:
             echo "::error::RecipePocket.xcodeproj/project.pbxproj に DEVELOPMENT_TEAM の値があります。チームは Config/Local.xcconfig に入れてください"
             exit 1
           fi
+      - name: Web ページを作るプログラムの型検査
+        # web/generator/main.swift は Xcode のプロジェクトにもパッケージにも入っていない。web/build.sh がコンパイルするファイルを同じ指定で渡す
+        run: xcrun swiftc -typecheck RecipePocket/Support/PolicyText.swift web/generator/main.swift
       - name: RecipeKit のテスト
         run: swift test --package-path RecipeKit
       - name: アプリと共有拡張のビルド
