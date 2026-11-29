@@ -112,7 +112,7 @@ public final class RecipeRepository {
     @discardableResult
     public func restore(id: UUID) throws -> Recipe {
         let context = container.makeContext()
-        guard let trashed = try trashedRecord(id, in: context) else { throw RecipeRepositoryError.notFound }
+        guard let trashed = try context.trashedRecipeRecord(id) else { throw RecipeRepositoryError.notFound }
         let recipe = trashed.recipe
         if let duplicate = try activeDuplicate(of: recipe.url, excluding: nil, in: context) {
             throw RecipeRepositoryError.duplicate(.active(duplicate))
@@ -125,7 +125,7 @@ public final class RecipeRepository {
 
     public func deletePermanently(id: UUID) throws {
         let context = container.makeContext()
-        guard let trashed = try trashedRecord(id, in: context) else { throw RecipeRepositoryError.notFound }
+        guard let trashed = try context.trashedRecipeRecord(id) else { throw RecipeRepositoryError.notFound }
         context.delete(trashed)
         try context.save()
     }
@@ -172,10 +172,6 @@ public final class RecipeRepository {
     #endif
 
     // MARK: - 内部
-
-    private func trashedRecord(_ id: UUID, in context: ModelContext) throws -> TrashedRecipeRecord? {
-        try context.fetch(FetchDescriptor<TrashedRecipeRecord>(predicate: #Predicate { $0.id == id })).first
-    }
 
     private func duplicate(of url: String, excluding id: UUID?, in context: ModelContext) throws -> RecipeDuplicate? {
         if let active = try activeDuplicate(of: url, excluding: id, in: context) {

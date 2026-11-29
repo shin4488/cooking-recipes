@@ -163,6 +163,91 @@ struct TitleFetchRepositoryTests {
         #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
     }
 
+    @Test("取得中にごみ箱へ移した記録にも取得結果を反映し、戻した記録にタイトルが入っている")
+    func finishAppliesToTrashed() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: ["主菜"], now: now)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        try repository.moveToTrash(id: recipe.id, now: now.addingTimeInterval(1))
+        titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now.addingTimeInterval(5))
+        let trashed = try #require(try repository.trashedRecipes().first)
+        #expect(trashed.recipe.title == "肉じゃが")
+        #expect(trashed.deletedAt == now.addingTimeInterval(1))
+
+        try titleFetch.resetInterrupted()
+        let restored = try repository.restore(id: recipe.id)
+        #expect(restored.title == "肉じゃが")
+        #expect(restored.titleSource == .fetched)
+        #expect(restored.titleFetchState == .fetched)
+        #expect(restored.tags == ["主菜"])
+        #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
+    }
+
+    @Test("ごみ箱にある間に取得が失敗で終わった記録は、戻すと取得失敗になり、取得中のまま残らない")
+    func finishFailureAppliesToTrashed() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        try repository.moveToTrash(id: recipe.id, now: now)
+        titleFetch.finish(fetching, site: site, outcome: .notFound, now: now)
+        let restored = try repository.restore(id: recipe.id)
+        #expect(restored.title == nil)
+        #expect(restored.titleFetchState == .failed)
+    }
+
+    @Test("取得中のまま終了した記録は、ごみ箱にあっても次の起動で取得失敗にし、戻しても通信し直さない")
+    func resetInterruptedInTrash() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        _ = titleFetch.begin(recipe, now: now)
+        try repository.moveToTrash(id: recipe.id, now: now)
+        try titleFetch.resetInterrupted()
+        #expect(try repository.restore(id: recipe.id).titleFetchState == .failed)
+        #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
+    }
+
+    @Test("取得中にごみ箱へ移して戻した記録には、あとから届いた取得結果を反映する")
+    func finishAfterRestore() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        try repository.moveToTrash(id: recipe.id, now: now)
+        try repository.restore(id: recipe.id)
+        #expect(titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now)?.title == "肉じゃが")
+        #expect(try repository.recipes().first?.titleFetchState == .fetched)
+    }
+
+    @Test("取得を待つままごみ箱へ移した記録は、ごみ箱にある間は取得せず、戻すと取得の対象になる")
+    func awaitingAfterRestore() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        try repository.moveToTrash(id: recipe.id, now: now)
+        #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
+        #expect(titleFetch.begin(recipe, now: now) == .notNeeded)
+        #expect(try titleFetch.history.lastAttempt(url: recipe.url) == nil)
+
+        try repository.restore(id: recipe.id)
+        #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [recipe.id])
+    }
+
+    @Test("取得中に完全に削除した記録の取得結果は、どこにも反映しない")
+    func finishIgnoresDeletedPermanently() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        try repository.moveToTrash(id: recipe.id, now: now)
+        try repository.deletePermanently(id: recipe.id)
+        #expect(titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now) == nil)
+        #expect(try repository.recipes().isEmpty)
+        #expect(try repository.trashedRecipes().isEmpty)
+    }
+
     @Test("停止期限・試行日時を読めないときは通信せず、取得を待つ状態のまま残す。読めるようになれば取得する")
     func noFetchWhenHistoryUnreadable() throws {
         let (titleFetch, history, repository) = try failingTitleFetch()
