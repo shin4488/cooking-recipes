@@ -14,22 +14,9 @@ concurrency:
   group: ci-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 
-# 待ち時間を短くするため、テストとアプリのビルドを同時に進める
+# macOS の実行環境は割り当てを待つことがあるため、ジョブは分けずに1つにまとめる
 jobs:
   test:
-    runs-on: macos-26
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Web ページを作るプログラムの型検査
-        # web/generator/main.swift は Xcode のプロジェクトにもパッケージにも入っていない。web/build.sh がコンパイルするファイルを同じ指定で渡す
-        run: xcrun swiftc -typecheck RecipePocket/Support/PolicyText.swift web/generator/main.swift
-      - name: RecipeKit のテスト
-        run: swift test --package-path RecipeKit
-
-  build:
     runs-on: macos-26
     timeout-minutes: 40
     steps:
@@ -43,6 +30,11 @@ jobs:
             echo "::error::RecipePocket.xcodeproj/project.pbxproj に DEVELOPMENT_TEAM の値があります。チームは Config/Local.xcconfig に入れてください"
             exit 1
           fi
+      - name: Web ページを作るプログラムの型検査
+        # web/generator/main.swift は Xcode のプロジェクトにもパッケージにも入っていない。web/build.sh がコンパイルするファイルを同じ指定で渡す
+        run: xcrun swiftc -typecheck RecipePocket/Support/PolicyText.swift web/generator/main.swift
+      - name: RecipeKit のテスト
+        run: swift test --package-path RecipeKit
       - name: 依存パッケージのキャッシュ
         # 広告と解析のパッケージは大きいため、版が変わったときだけダウンロードする
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
