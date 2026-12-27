@@ -111,7 +111,17 @@ private final class BannerAd: NSObject, BannerViewDelegate, AdSizeDelegate {
 private struct BannerViewContainer: UIViewRepresentable {
     let bannerView: BannerView
 
-    func makeUIView(context: Context) -> BannerView { bannerView }
+    /// SwiftUI は、置く途中の部品の大きさを一度0にする。広告の大きさが変わると SDK が広告を求め直し、届いていた広告が表示されずに入れ替わるため、大きさが変わらないように入れ物に入れて渡す
+    func makeUIView(context: Context) -> UIView {
+        let container = UIView()
+        bannerView.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(bannerView)
+        NSLayoutConstraint.activate([
+            bannerView.topAnchor.constraint(equalTo: container.topAnchor),
+            bannerView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+        ])
+        return container
+    }
 
-    func updateUIView(_ uiView: BannerView, context: Context) {}
+    func updateUIView(_ uiView: UIView, context: Context) {}
 }
