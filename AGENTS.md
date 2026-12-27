@@ -16,3 +16,4 @@
 - RecipeKit を変えたら `swift test --package-path RecipeKit` を実行する。
 - アプリ・共有拡張・プロジェクトの設定を変えたら、README の `xcodebuild test` を実行し、シミュレータで変えた画面を確かめる。
 - CI（`.github/workflows/ci.yml`）は RecipeKit のテスト、アプリのビルド、Web ページを作るプログラム（`web/generator/main.swift`）の型検査を行う。
+- CodeQL（`.github/workflows/codeql.yml`）は1日に1回だけ動き、push や PR では動かない。指摘を直してマージしたら `gh workflow run codeql.yml` で動かし、解消を確かめる。

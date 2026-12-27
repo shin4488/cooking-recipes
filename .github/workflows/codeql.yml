@@ -1,0 +1,52 @@
+name: CodeQL
+
+# Swift の解析はビルドしながら行うため時間がかかり、数の限られる macOS の実行環境を長く使う。
+# push や PR のたびには動かさず、1日に1回、夜間にまとめて調べる。指摘を直した後は、手動で動かして解消を確かめる
+on:
+  schedule:
+    # 日本時間の3:20（cron は UTC で指定する）。日中の CI と実行環境を取り合わないよう夜間にし、GitHub の定期実行が混み合って遅れやすい毎時0分ごろを避ける
+    - cron: '20 18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: actions
+            build-mode: none
+            runner: ubuntu-latest
+          - language: swift
+            build-mode: manual
+            runner: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - name: アプリと共有拡張のビルド
+        if: matrix.language == 'swift'
+        # CPU の種類ごとに同じコードを解析しないよう、iPhone と同じ1種類だけをビルドする
+        run: >-
+          xcodebuild build
+          -project RecipePocket.xcodeproj
+          -scheme RecipePocket
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+          ARCHS=arm64
+      - uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
