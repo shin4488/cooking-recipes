@@ -63,7 +63,7 @@ public enum RecipeSchemaV1: VersionedSchema {
         }
     }
 
-    /// タイトル取得の通信制御のため、URLごとの最終試行日時を24時間だけ持つ
+    /// 使わない項目。版1の保存形式を変えないために残す
     @Model
     public final class TitleFetchAttempt {
         @Attribute(.unique) public var url: String

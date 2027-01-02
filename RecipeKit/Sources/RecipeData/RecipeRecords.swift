@@ -70,6 +70,10 @@ extension TrashedRecipeRecord: RecipeFields {
         [SortDescriptor(\.deletedAt, order: .reverse)]
     }
 
+    func isExpired(now: Date) -> Bool {
+        TrashPolicy.isExpired(deletedAt: deletedAt, now: now)
+    }
+
     var trashedRecipe: TrashedRecipe {
         TrashedRecipe(recipe: recipe, deletedAt: deletedAt)
     }

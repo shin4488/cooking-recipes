@@ -49,8 +49,8 @@ struct RecipeSaveResultTests {
     func restored() throws {
         let recipe = try repository.add(url: "https://example.com/a", title: .none, tags: [], now: now)
         try repository.moveToTrash(id: recipe.id, now: now)
-        #expect(RecipeRestoreResult { try repository.restore(id: recipe.id) } == .restored(recipe))
-        #expect(try repository.trashedRecipes().isEmpty)
+        #expect(RecipeRestoreResult { try repository.restore(id: recipe.id, now: now) } == .restored(recipe))
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
     @Test("同じURLの記録が一覧にあれば、戻さずにその記録を返す")
@@ -62,13 +62,13 @@ struct RecipeSaveResultTests {
         let context = ModelContext(container)
         context.insert(RecipeRecord(concurrent))
         try context.save()
-        #expect(RecipeRestoreResult { try repository.restore(id: original.id) } == .duplicate(concurrent))
-        #expect(try repository.trashedRecipes().count == 1)
+        #expect(RecipeRestoreResult { try repository.restore(id: original.id, now: now) } == .duplicate(concurrent))
+        #expect(try repository.trashedRecipes(now: now).count == 1)
     }
 
     @Test("ごみ箱にない記録を戻そうとしたときや、一覧にある記録との重複以外のエラーは、失敗にする")
     func restoreFailed() throws {
-        #expect(RecipeRestoreResult { try repository.restore(id: UUID()) } == .failed)
+        #expect(RecipeRestoreResult { try repository.restore(id: UUID(), now: now) } == .failed)
         let trashed = TrashedRecipe(recipe: try repository.add(url: "https://example.com/a", title: .none, tags: [], now: now), deletedAt: now)
         #expect(RecipeRestoreResult { throw RecipeRepositoryError.duplicate(.trashed(trashed)) } == .failed)
     }

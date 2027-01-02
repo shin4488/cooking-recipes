@@ -36,23 +36,14 @@ final class TitleFetchCoordinator {
     private func run() async {
         try? repository.purgeHistory()
         var tried = Set<UUID>()
-        while let recipe = nextRecipe(excluding: tried) {
-            tried.insert(recipe.id)
-            await fetch(recipe)
-        }
+        while await fetchNext(excluding: &tried) {}
     }
 
-    private func nextRecipe(excluding tried: Set<UUID>) -> Recipe? {
-        (try? repository.recipesAwaitingFetch())?.first { !tried.contains($0.id) }
-    }
-
-    private func fetch(_ recipe: Recipe) async {
-        switch repository.begin(recipe) {
-        case .notNeeded:
-            return
-        case .skipped:
-            onChange()
-        case .fetch(let fetching, let site):
+    /// 次の1件を取得する。取得を始められる記録がなければ false を返す。
+    /// 一覧は、取得を待つ記録が多くても画面を止めないように、通信した後にだけ読み直す
+    private func fetchNext(excluding tried: inout Set<UUID>) async -> Bool {
+        for recipe in (try? repository.recipesAwaitingFetch()) ?? [] where tried.insert(recipe.id).inserted {
+            guard case .fetch(let fetching, let site) = repository.begin(recipe) else { continue }
             onChange()
             // 取得中に裏へ回っても、通信と保存を終えられるようにする
             let background = BackgroundExecution(name: "TitleFetch")
@@ -60,7 +51,9 @@ final class TitleFetchCoordinator {
             repository.finish(fetching, site: site, outcome: outcome)
             background.end()
             onChange()
+            return true
         }
+        return false
     }
 }
 

@@ -7,13 +7,14 @@ import Testing
 @MainActor
 @Suite("タイトルの自動取得の記録")
 struct TitleFetchRepositoryTests {
+    private let container: ModelContainer
     private let repository: RecipeRepository
     private let titleFetch: TitleFetchRepository
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
     private let day: TimeInterval = 24 * 60 * 60
 
     init() throws {
-        let container = try RecipeContainer.inMemory()
+        container = try RecipeContainer.inMemory()
         repository = RecipeRepository(container: container)
         titleFetch = TitleFetchRepository(container: container)
     }
@@ -34,7 +35,7 @@ struct TitleFetchRepositoryTests {
         #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [older.id])
     }
 
-    @Test("取得してよければ取得中にして試行日時を記録し、取得したタイトルを反映する")
+    @Test("取得してよければ取得中にし、取得したタイトルを反映する")
     func beginAndFinish() throws {
         let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
         guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
@@ -43,7 +44,6 @@ struct TitleFetchRepositoryTests {
         }
         #expect(fetching.titleFetchState == .fetching)
         #expect(site.id == "sirogohan")
-        #expect(try titleFetch.history.lastAttempt(url: recipe.url) == now)
         #expect(try states()[recipe.id] == .fetching)
 
         let fetched = titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now.addingTimeInterval(5))
@@ -57,52 +57,71 @@ struct TitleFetchRepositoryTests {
         let manual = try repository.add(url: "https://www.sirogohan.com/recipe/karaage/", title: .manual("唐揚げ"), tags: [], now: now)
         let shared = try repository.add(url: "https://www.sirogohan.com/recipe/tonjiru/", title: .shared("豚汁"), tags: [], now: now)
         let unsupported = try repository.add(url: "https://example.com/a", title: .none, tags: [], now: now)
-        #expect(titleFetch.begin(manual, now: now) == .notNeeded)
-        #expect(titleFetch.begin(shared, now: now) == .notNeeded)
-        #expect(titleFetch.begin(unsupported, now: now) == .notNeeded)
+        #expect(titleFetch.begin(manual, now: now) == .notStarted)
+        #expect(titleFetch.begin(shared, now: now) == .notStarted)
+        #expect(titleFetch.begin(unsupported, now: now) == .notStarted)
         #expect(try states() == [manual.id: .notFetched, shared.id: .notFetched, unsupported.id: .unsupported])
-        #expect(try titleFetch.history.lastAttempt(url: manual.url) == nil)
     }
 
-    @Test("拒否したサイトへの取得を止めている間は、通信せずに取得失敗にする。止める期限の日時になったら取得する")
-    func skipWhilePaused() throws {
-        let first = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
-        let second = try repository.add(url: "https://www.sirogohan.com/recipe/karaage/", title: .none, tags: [], now: now)
+    @Test("拒否したサイトへの取得を止めている間は、通信せずに取得を待つ。止める期限の日時になったら取得する")
+    func waitWhilePaused() throws {
+        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
         try titleFetch.history.pause(siteID: "sirogohan", until: now.addingTimeInterval(60))
-        #expect(titleFetch.begin(first, now: now.addingTimeInterval(59)) == .skipped)
-        #expect(try states()[first.id] == .failed)
-        #expect(try titleFetch.history.lastAttempt(url: first.url) == nil)
+        #expect(titleFetch.begin(recipe, now: now.addingTimeInterval(59)) == .notStarted)
+        #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [recipe.id])
 
-        guard case .fetch = titleFetch.begin(second, now: now.addingTimeInterval(60)) else {
+        guard case .fetch = titleFetch.begin(recipe, now: now.addingTimeInterval(60)) else {
             Issue.record("止める期限の日時になっても取得しなかった")
             return
         }
     }
 
-    @Test("同じURLを24時間以内に試していれば、通信せずに取得失敗にする")
-    func skipWithinInterval() throws {
-        let url = "https://www.kewpie.co.jp/recipes/recipe/QP00000001/"
-        try titleFetch.history.recordAttempt(url: url, at: now)
+    @Test("URLを変えてすぐ元に戻した記録は、時間をあけずに取得し直す")
+    func refetchAfterUndoingURL() throws {
+        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
         let recipe = try repository.add(url: url, title: .none, tags: [], now: now)
-        #expect(titleFetch.begin(recipe, now: now.addingTimeInterval(day - 1)) == .skipped)
-        #expect(try states()[recipe.id] == .failed)
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
+            Issue.record("取得を始めなかった")
+            return
+        }
+        titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now)
+        try repository.update(id: recipe.id, url: "https://www.sirogohan.com/recipe/karaage/", title: .unchanged, tags: [], now: now.addingTimeInterval(1))
+        let undone = try repository.update(id: recipe.id, url: url, title: .unchanged, tags: [], now: now.addingTimeInterval(2))
+        #expect(undone.title == nil)
 
-        try titleFetch.history.recordAttempt(url: "https://www.kewpie.co.jp/recipes/recipe/QP00000002/", at: now)
-        let later = try repository.add(url: "https://www.kewpie.co.jp/recipes/recipe/QP00000002/", title: .none, tags: [], now: now)
-        guard case .fetch = titleFetch.begin(later, now: now.addingTimeInterval(day)) else {
-            Issue.record("24時間たっても取得しなかった")
+        guard case .fetch(let again, _) = titleFetch.begin(undone, now: now.addingTimeInterval(3)) else {
+            Issue.record("元に戻したURLを取得し直さなかった")
+            return
+        }
+        titleFetch.finish(again, site: site, outcome: .fetched("肉じゃが"), now: now.addingTimeInterval(4))
+        #expect(try repository.recipes().first?.title == "肉じゃが")
+    }
+
+    @Test("完全に削除してすぐに登録し直した記録は、時間をあけずに取得する")
+    func refetchAfterReadding() throws {
+        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
+        let first = try repository.add(url: url, title: .none, tags: [], now: now)
+        _ = titleFetch.begin(first, now: now)
+        try repository.moveToTrash(id: first.id, now: now)
+        try repository.deletePermanently(id: first.id)
+
+        let again = try repository.add(url: url, title: .none, tags: [], now: now.addingTimeInterval(1))
+        guard case .fetch = titleFetch.begin(again, now: now.addingTimeInterval(1)) else {
+            Issue.record("登録し直した記録を取得しなかった")
             return
         }
     }
 
-    @Test("通信制御で取得しないときは、取得中の記録も取得失敗にする")
-    func skipFetching() throws {
+    @Test("取得できなかった記録は、時間がたっても自動で取得し直さない", arguments: [TitleFetchOutcome.failed, .notFound, .refused(statusCode: 429, retryAfter: nil)])
+    func noAutomaticRetry(outcome: TitleFetchOutcome) throws {
         let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
-        guard case .fetch(let fetching, _) = titleFetch.begin(recipe, now: now) else {
+        guard case .fetch(let fetching, let site) = titleFetch.begin(recipe, now: now) else {
             Issue.record("取得を始めなかった")
             return
         }
-        #expect(titleFetch.begin(fetching, now: now) == .skipped)
+        titleFetch.finish(fetching, site: site, outcome: outcome, now: now)
+        #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
+        #expect(titleFetch.begin(recipe, now: now.addingTimeInterval(2 * day)) == .notStarted)
         #expect(try states()[recipe.id] == .failed)
     }
 
@@ -172,12 +191,12 @@ struct TitleFetchRepositoryTests {
         }
         try repository.moveToTrash(id: recipe.id, now: now.addingTimeInterval(1))
         titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now.addingTimeInterval(5))
-        let trashed = try #require(try repository.trashedRecipes().first)
+        let trashed = try #require(try repository.trashedRecipes(now: now).first)
         #expect(trashed.recipe.title == "肉じゃが")
         #expect(trashed.deletedAt == now.addingTimeInterval(1))
 
         try titleFetch.resetInterrupted()
-        let restored = try repository.restore(id: recipe.id)
+        let restored = try repository.restore(id: recipe.id, now: now)
         #expect(restored.title == "肉じゃが")
         #expect(restored.titleSource == .fetched)
         #expect(restored.titleFetchState == .fetched)
@@ -194,7 +213,7 @@ struct TitleFetchRepositoryTests {
         }
         try repository.moveToTrash(id: recipe.id, now: now)
         titleFetch.finish(fetching, site: site, outcome: .notFound, now: now)
-        let restored = try repository.restore(id: recipe.id)
+        let restored = try repository.restore(id: recipe.id, now: now)
         #expect(restored.title == nil)
         #expect(restored.titleFetchState == .failed)
     }
@@ -205,7 +224,7 @@ struct TitleFetchRepositoryTests {
         _ = titleFetch.begin(recipe, now: now)
         try repository.moveToTrash(id: recipe.id, now: now)
         try titleFetch.resetInterrupted()
-        #expect(try repository.restore(id: recipe.id).titleFetchState == .failed)
+        #expect(try repository.restore(id: recipe.id, now: now).titleFetchState == .failed)
         #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
     }
 
@@ -217,7 +236,7 @@ struct TitleFetchRepositoryTests {
             return
         }
         try repository.moveToTrash(id: recipe.id, now: now)
-        try repository.restore(id: recipe.id)
+        try repository.restore(id: recipe.id, now: now)
         #expect(titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now)?.title == "肉じゃが")
         #expect(try repository.recipes().first?.titleFetchState == .fetched)
     }
@@ -227,10 +246,9 @@ struct TitleFetchRepositoryTests {
         let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
         try repository.moveToTrash(id: recipe.id, now: now)
         #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
-        #expect(titleFetch.begin(recipe, now: now) == .notNeeded)
-        #expect(try titleFetch.history.lastAttempt(url: recipe.url) == nil)
+        #expect(titleFetch.begin(recipe, now: now) == .notStarted)
 
-        try repository.restore(id: recipe.id)
+        try repository.restore(id: recipe.id, now: now)
         #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [recipe.id])
     }
 
@@ -245,15 +263,15 @@ struct TitleFetchRepositoryTests {
         try repository.deletePermanently(id: recipe.id)
         #expect(titleFetch.finish(fetching, site: site, outcome: .fetched("肉じゃが"), now: now) == nil)
         #expect(try repository.recipes().isEmpty)
-        #expect(try repository.trashedRecipes().isEmpty)
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
-    @Test("停止期限・試行日時を読めないときは通信せず、取得を待つ状態のまま残す。読めるようになれば取得する")
+    @Test("停止期限を読めないときは通信せず、取得を待つ状態のまま残す。読めるようになれば取得する")
     func noFetchWhenHistoryUnreadable() throws {
         let (titleFetch, history, repository) = try failingTitleFetch()
         let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
         history.failsReading = true
-        #expect(titleFetch.begin(recipe, now: now) == .notNeeded)
+        #expect(titleFetch.begin(recipe, now: now) == .notStarted)
         #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [recipe.id])
 
         history.failsReading = false
@@ -261,16 +279,6 @@ struct TitleFetchRepositoryTests {
             Issue.record("読めるようになっても取得を始めなかった")
             return
         }
-    }
-
-    @Test("試行日時を書き込めないときは通信せず、取得を待つ状態に戻す")
-    func noFetchWhenAttemptUnwritable() throws {
-        let (titleFetch, history, repository) = try failingTitleFetch()
-        let recipe = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
-        history.failsWriting = true
-        #expect(titleFetch.begin(recipe, now: now) == .notNeeded)
-        #expect(try titleFetch.recipesAwaitingFetch().map(\.id) == [recipe.id])
-        #expect(try history.lastAttempt(url: recipe.url) == nil)
     }
 
     @Test("拒否したサイトの停止は、あとから短い期限を記録しても長いほうを保つ")
@@ -281,33 +289,6 @@ struct TitleFetchRepositoryTests {
         try titleFetch.history.pause(siteID: "sirogohan", until: now.addingTimeInterval(200))
         #expect(try titleFetch.history.pauseEnd(siteID: "sirogohan") == now.addingTimeInterval(200))
         #expect(try titleFetch.history.pauseEnd(siteID: "kewpie") == nil)
-    }
-
-    @Test("同じURLの試行日時は、最後に試した日時で上書きする")
-    func attemptOverwrites() throws {
-        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
-        try titleFetch.history.recordAttempt(url: url, at: now)
-        try titleFetch.history.recordAttempt(url: url, at: now.addingTimeInterval(10))
-        #expect(try titleFetch.history.lastAttempt(url: url) == now.addingTimeInterval(10))
-        #expect(try titleFetch.history.lastAttempt(url: "https://www.sirogohan.com/recipe/karaage/") == nil)
-    }
-
-    @Test(
-        "試行日時は、スキーム・ホストの大小文字、既定ポートだけが違うURLを同じURLとして扱う",
-        arguments: [
-            "HTTPS://www.sirogohan.com/recipe/nikujyaga/",
-            "https://WWW.SIROGOHAN.COM/recipe/nikujyaga/",
-            "https://www.sirogohan.com:443/recipe/nikujyaga/",
-        ]
-    )
-    func attemptIgnoresNotation(variant: String) throws {
-        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
-        try titleFetch.history.recordAttempt(url: url, at: now)
-        #expect(try titleFetch.history.lastAttempt(url: variant) == now)
-
-        try titleFetch.history.recordAttempt(url: variant, at: now.addingTimeInterval(10))
-        #expect(try titleFetch.history.lastAttempt(url: url) == now.addingTimeInterval(10))
-        #expect(try titleFetch.history.lastAttempt(url: "https://www.sirogohan.com/recipe/Nikujyaga/") == nil)
     }
 
     @Test("取得したURLの表記だけを変えて保存しても、タイトルを残し、取得し直さない")
@@ -326,39 +307,22 @@ struct TitleFetchRepositoryTests {
         #expect(try titleFetch.recipesAwaitingFetch().isEmpty)
     }
 
-    @Test("24時間以内に、表記だけが違うURLで登録し直した記録は、通信せずに取得失敗にする")
-    func skipNotationVariantWithinInterval() throws {
-        let first = try repository.add(url: "https://www.sirogohan.com/recipe/nikujyaga/", title: .none, tags: [], now: now)
-        guard case .fetch = titleFetch.begin(first, now: now) else {
-            Issue.record("取得を始めなかった")
-            return
-        }
-        try repository.moveToTrash(id: first.id, now: now)
-        try repository.deletePermanently(id: first.id)
-
-        let again = try repository.add(url: "https://WWW.SIROGOHAN.COM/recipe/nikujyaga/", title: .none, tags: [], now: now.addingTimeInterval(1_800))
-        #expect(titleFetch.begin(again, now: now.addingTimeInterval(1_800)) == .skipped)
-        #expect(try states()[again.id] == .failed)
-    }
-
-    @Test("URLごとの最終試行日時は24時間保持し、拒否したサイトの停止は期限まで保持する")
+    @Test("拒否したサイトの停止は期限まで保持し、保存先に残っているURLごとの試行日時は消す")
     func purgeHistory() throws {
-        let url = "https://www.sirogohan.com/recipe/nikujyaga/"
-        try titleFetch.history.recordAttempt(url: url, at: now)
-        try titleFetch.history.pause(siteID: "sirogohan", until: now.addingTimeInterval(day - 1))
-        try titleFetch.purgeHistory(now: now.addingTimeInterval(day - 2))
-        #expect(try titleFetch.history.lastAttempt(url: url) == now)
-        #expect(try titleFetch.history.pauseEnd(siteID: "sirogohan") == now.addingTimeInterval(day - 1))
+        let context = ModelContext(container)
+        context.insert(TitleFetchAttempt(url: "https://www.sirogohan.com/recipe/nikujyaga/", attemptedAt: now))
+        try context.save()
+        try titleFetch.history.pause(siteID: "sirogohan", until: now.addingTimeInterval(day))
 
         try titleFetch.purgeHistory(now: now.addingTimeInterval(day - 1))
-        #expect(try titleFetch.history.lastAttempt(url: url) == now)
-        #expect(try titleFetch.history.pauseEnd(siteID: "sirogohan") == nil)
+        #expect(try ModelContext(container).fetchCount(FetchDescriptor<TitleFetchAttempt>()) == 0)
+        #expect(try titleFetch.history.pauseEnd(siteID: "sirogohan") == now.addingTimeInterval(day))
 
         try titleFetch.purgeHistory(now: now.addingTimeInterval(day))
-        #expect(try titleFetch.history.lastAttempt(url: url) == nil)
+        #expect(try titleFetch.history.pauseEnd(siteID: "sirogohan") == nil)
     }
 
-    /// 通信制御の記録の読み書きを失敗させられる TitleFetchRepository と、その差し替え、同じ保存先の RecipeRepository
+    /// 通信制御の記録の読み込みを失敗させられる TitleFetchRepository と、その差し替え、同じ保存先の RecipeRepository
     private func failingTitleFetch() throws -> (TitleFetchRepository, FailingHistory, RecipeRepository) {
         let container = try RecipeContainer.inMemory()
         let history = FailingHistory(base: StoredTitleFetchHistory(container: container))
@@ -366,27 +330,16 @@ struct TitleFetchRepositoryTests {
     }
 }
 
-/// 通信制御の記録の読み書きを失敗させる差し替え
+/// 通信制御の記録の読み込みを失敗させる差し替え
 @MainActor
 private final class FailingHistory: TitleFetchHistory {
     struct Failure: Error {}
 
     let base: StoredTitleFetchHistory
     var failsReading = false
-    var failsWriting = false
 
     init(base: StoredTitleFetchHistory) {
         self.base = base
-    }
-
-    func lastAttempt(url: String) throws -> Date? {
-        if failsReading { throw Failure() }
-        return try base.lastAttempt(url: url)
-    }
-
-    func recordAttempt(url: String, at date: Date) throws {
-        if failsWriting { throw Failure() }
-        try base.recordAttempt(url: url, at: date)
     }
 
     func pauseEnd(siteID: String) throws -> Date? {
@@ -395,7 +348,6 @@ private final class FailingHistory: TitleFetchHistory {
     }
 
     func pause(siteID: String, until: Date) throws {
-        if failsWriting { throw Failure() }
         try base.pause(siteID: siteID, until: until)
     }
 

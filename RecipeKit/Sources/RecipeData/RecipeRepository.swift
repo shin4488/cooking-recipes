@@ -28,9 +28,11 @@ public final class RecipeRepository {
         try container.makeContext().fetch(FetchDescriptor(sortBy: RecipeRecord.listOrder)).map(\.recipe)
     }
 
-    /// 削除が新しい順
-    public func trashedRecipes() throws -> [TrashedRecipe] {
-        try container.makeContext().fetch(FetchDescriptor(sortBy: TrashedRecipeRecord.trashOrder)).map(\.trashedRecipe)
+    /// 削除が新しい順。削除日時から30日を過ぎた記録は、まだ消していなくても含めない
+    public func trashedRecipes(now: Date = .now) throws -> [TrashedRecipe] {
+        try container.makeContext().fetch(FetchDescriptor(sortBy: TrashedRecipeRecord.trashOrder))
+            .filter { !$0.isExpired(now: now) }
+            .map(\.trashedRecipe)
     }
 
     /// 一覧の記録に付いているタグ。ごみ箱の記録だけに付いているタグは含めない
@@ -40,9 +42,9 @@ public final class RecipeRepository {
         return TagRules.savedTags(in: try container.makeContext().fetch(descriptor).map(\.tags))
     }
 
-    /// 同じURL（前後の空白・スキームとホストの大小文字・既定ポートの違いを除く）の記録
-    public func duplicate(of url: String, excluding id: UUID? = nil) throws -> RecipeDuplicate? {
-        try duplicate(of: url, excluding: id, in: container.makeContext())
+    /// 同じURL（前後の空白・スキームとホストの大小文字・既定ポートの違いを除く）の記録。ごみ箱の、削除日時から30日を過ぎた記録は除く
+    public func duplicate(of url: String, excluding id: UUID? = nil, now: Date = .now) throws -> RecipeDuplicate? {
+        try duplicate(of: url, excluding: id, in: container.makeContext(), now: now)
     }
 
     // MARK: - 登録・編集
@@ -50,9 +52,10 @@ public final class RecipeRepository {
     @discardableResult
     public func add(url: String, title: TitleInput, tags: [String], now: Date = .now) throws -> Recipe {
         let context = container.makeContext()
-        if let duplicate = try duplicate(of: url, excluding: nil, in: context) {
+        if let duplicate = try duplicate(of: url, excluding: nil, in: context, now: now) {
             throw RecipeRepositoryError.duplicate(duplicate)
         }
+        try deleteExpiredTrash(of: url, in: context, now: now)
         var first = FetchDescriptor<RecipeRecord>(sortBy: [SortDescriptor(\.sortKey)])
         first.fetchLimit = 1
         let minimum = try context.fetch(first).first?.sortKey
@@ -66,9 +69,10 @@ public final class RecipeRepository {
     public func update(id: UUID, url: String, title: TitleInput, tags: [String], now: Date = .now) throws -> Recipe {
         let context = container.makeContext()
         guard let record = try context.recipeRecord(id) else { throw RecipeRepositoryError.notFound }
-        if let duplicate = try duplicate(of: url, excluding: id, in: context) {
+        if let duplicate = try duplicate(of: url, excluding: id, in: context, now: now) {
             throw RecipeRepositoryError.duplicate(duplicate)
         }
+        try deleteExpiredTrash(of: url, in: context, now: now)
         let recipe = RecipeEditing.updated(record.recipe, url: url, title: title, tags: tags, now: now)
         record.apply(recipe)
         try context.save()
@@ -108,11 +112,11 @@ public final class RecipeRepository {
         try context.save()
     }
 
-    /// 元の並び順の位置に戻す。同じURLの記録が一覧にあれば戻さない
+    /// 元の並び順の位置に戻す。同じURLの記録が一覧にあれば戻さない。削除日時から30日を過ぎた記録は、ないものとして扱う
     @discardableResult
-    public func restore(id: UUID) throws -> Recipe {
+    public func restore(id: UUID, now: Date = .now) throws -> Recipe {
         let context = container.makeContext()
-        guard let trashed = try context.trashedRecipeRecord(id) else { throw RecipeRepositoryError.notFound }
+        guard let trashed = try context.trashedRecipeRecord(id), !trashed.isExpired(now: now) else { throw RecipeRepositoryError.notFound }
         let recipe = trashed.recipe
         if let duplicate = try activeDuplicate(of: recipe.url, excluding: nil, in: context) {
             throw RecipeRepositoryError.duplicate(.active(duplicate))
@@ -130,6 +134,7 @@ public final class RecipeRepository {
         try context.save()
     }
 
+    /// ごみ箱の記録をすべて完全に削除する。返す件数には、画面に出していない、削除日時から30日を過ぎた記録も含む
     @discardableResult
     public func emptyTrash() throws -> Int {
         let context = container.makeContext()
@@ -143,9 +148,7 @@ public final class RecipeRepository {
     @discardableResult
     public func purgeExpiredTrash(now: Date = .now) throws -> Int {
         let context = container.makeContext()
-        let records = try context.fetch(FetchDescriptor<TrashedRecipeRecord>()).filter {
-            TrashPolicy.isExpired(deletedAt: $0.deletedAt, now: now)
-        }
+        let records = try context.fetch(FetchDescriptor<TrashedRecipeRecord>()).filter { $0.isExpired(now: now) }
         for item in records { context.delete(item) }
         try context.save()
         return records.count
@@ -173,13 +176,23 @@ public final class RecipeRepository {
 
     // MARK: - 内部
 
-    private func duplicate(of url: String, excluding id: UUID?, in context: ModelContext) throws -> RecipeDuplicate? {
+    private func duplicate(of url: String, excluding id: UUID?, in context: ModelContext, now: Date) throws -> RecipeDuplicate? {
         if let active = try activeDuplicate(of: url, excluding: id, in: context) {
             return .active(active)
         }
         let key = RecipeURL.duplicateKey(for: url)
         let trashed = try context.fetch(FetchDescriptor(sortBy: TrashedRecipeRecord.trashOrder))
-        return trashed.first { $0.id != id && RecipeURL.duplicateKey(for: $0.url) == key }.map { .trashed($0.trashedRecipe) }
+        return trashed
+            .first { $0.id != id && !$0.isExpired(now: now) && RecipeURL.duplicateKey(for: $0.url) == key }
+            .map { .trashed($0.trashedRecipe) }
+    }
+
+    /// 同じURLの、削除日時から30日を過ぎた記録を消す。1つのURLの記録を、一覧とごみ箱を合わせて1件に保つため
+    private func deleteExpiredTrash(of url: String, in context: ModelContext, now: Date) throws {
+        let key = RecipeURL.duplicateKey(for: url)
+        for item in try context.fetch(FetchDescriptor<TrashedRecipeRecord>()) where item.isExpired(now: now) && RecipeURL.duplicateKey(for: item.url) == key {
+            context.delete(item)
+        }
     }
 
     private func activeDuplicate(of url: String, excluding id: UUID?, in context: ModelContext) throws -> Recipe? {
