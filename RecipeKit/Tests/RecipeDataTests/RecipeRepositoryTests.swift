@@ -251,13 +251,14 @@ struct RecipeRepositoryTests {
         #expect(try repository.trashedRecipes(now: now).map(\.id) == [other.id])
     }
 
-    @Test("全件消去は、削除日時から30日を過ぎた記録も消し、件数には含めない")
+    @Test("全件消去は、削除日時から30日を過ぎて画面に出ない記録も消す")
     func emptyTrashWithExpired() throws {
         let old = try repository.add(url: "https://example.com/old", title: .none, tags: [], now: now)
         let recent = try repository.add(url: "https://example.com/recent", title: .none, tags: [], now: now)
         try repository.moveToTrash(id: old.id, now: now)
         try repository.moveToTrash(id: recent.id, now: now.addingTimeInterval(day))
-        #expect(try repository.emptyTrash(now: now.addingTimeInterval(30 * day)) == 1)
+        #expect(try repository.trashedRecipes(now: now.addingTimeInterval(30 * day)).map(\.id) == [recent.id])
+        try repository.emptyTrash()
         #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
@@ -269,7 +270,7 @@ struct RecipeRepositoryTests {
         }
         let first = try #require(try repository.trashedRecipes(now: now).first)
         try repository.deletePermanently(id: first.id)
-        #expect(try repository.emptyTrash(now: now) == 2)
+        #expect(try repository.emptyTrash() == 2)
         #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 

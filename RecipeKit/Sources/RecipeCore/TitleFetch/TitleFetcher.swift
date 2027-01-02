@@ -85,6 +85,16 @@ public struct TitleFetcher: Sendable {
             .map { .fetched(site.removingSiteName(from: $0)) } ?? .notFound
     }
 
+    /// サイトが指定した待ち時間。秒数と、再開してよい日時のどちらの形式でも指定される
+    static func retryAfter(_ value: String, now: Date = .now) -> TimeInterval? {
+        if let seconds = Int(value) { return TimeInterval(seconds) }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "EEE, dd MMM yyyy HH:mm:ss 'GMT'"
+        return formatter.date(from: value)?.timeIntervalSince(now)
+    }
+
     func isPublicHost(_ host: String?) async -> Bool {
         guard let host else { return false }
         let addresses = await resolver.addresses(for: host)
@@ -191,7 +201,7 @@ private final class PageLoader: NSObject, URLSessionDataDelegate, @unchecked Sen
         let http = response as? HTTPURLResponse
         page.statusCode = http?.statusCode
         page.contentType = http?.value(forHTTPHeaderField: "Content-Type")
-        page.retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap(TimeInterval.init)
+        page.retryAfter = http?.value(forHTTPHeaderField: "Retry-After").flatMap { TitleFetcher.retryAfter($0) }
         let accepted = page.statusCode.map { (200..<300).contains($0) } == true && page.isHTML
         completionHandler(accepted ? .allow : .cancel)
     }

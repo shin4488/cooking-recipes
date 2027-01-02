@@ -134,15 +134,14 @@ public final class RecipeRepository {
         try context.save()
     }
 
-    /// ごみ箱の記録をすべて完全に削除する。返す件数は画面に出す件数と合わせ、削除日時から30日を過ぎた記録を含めない
+    /// ごみ箱の記録をすべて完全に削除する。返す件数には、画面に出していない、削除日時から30日を過ぎた記録も含む
     @discardableResult
-    public func emptyTrash(now: Date = .now) throws -> Int {
+    public func emptyTrash() throws -> Int {
         let context = container.makeContext()
         let records = try context.fetch(FetchDescriptor<TrashedRecipeRecord>())
-        let count = records.filter { !$0.isExpired(now: now) }.count
         for item in records { context.delete(item) }
         try context.save()
-        return count
+        return records.count
     }
 
     /// 削除日時から30日を過ぎた記録を完全に削除する

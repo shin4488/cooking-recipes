@@ -180,7 +180,9 @@ final class RecipeStore {
 
     func emptyTrash() {
         do {
-            let count = try repository.emptyTrash()
+            // 画面を開いている間に30日を過ぎた記録があっても、確認で示した件数と同じ件数を案内する
+            let count = trash.count
+            try repository.emptyTrash()
             analytics.log(.trashEmptied(count: count))
             reload()
             toasts.show("\(count.formatted())件を完全に削除しました")

@@ -169,6 +169,30 @@ struct TitleFetcherTests {
         #expect(await fetcher.fetchTitle(for: url) == .refused(statusCode: status, retryAfter: 120))
     }
 
+    @Test("サイトが指定した待ち時間を、秒数でも日時でも読む", arguments: [
+        ("120", 120),
+        ("Sun, 03 Jan 2027 00:00:00 GMT", 86_400),
+        ("Fri, 01 Jan 2027 00:00:00 GMT", -86_400),
+        ("しばらくしてから", nil),
+        ("", nil),
+    ] as [(String, TimeInterval?)])
+    func retryAfter(value: String, expected: TimeInterval?) throws {
+        let now = try Date("2027-01-02T00:00:00Z", strategy: .iso8601)
+        #expect(TitleFetcher.retryAfter(value, now: now) == expected)
+    }
+
+    @Test("日時で指定された待ち時間も、拒否の結果に含める")
+    func refusalWithDate() async throws {
+        let url = "https://www.mizkan.co.jp/ouchirecipe/recipe/?menu_id=date"
+        StubURLProtocol.register(url, .init(status: 429, headers: ["Retry-After": "Fri, 31 Dec 2100 00:00:00 GMT"]))
+        guard case .refused(429, let retryAfter) = await fetcher.fetchTitle(for: url) else {
+            Issue.record("拒否の結果にならない")
+            return
+        }
+        let end = try Date("2100-12-31T00:00:00Z", strategy: .iso8601)
+        #expect(abs(try #require(retryAfter) - end.timeIntervalSinceNow) < 60)
+    }
+
     @Test("HTML以外やエラーの応答は取得失敗にする")
     func failures() async {
         let json = "https://www.sirogohan.com/recipe/test-json/"
