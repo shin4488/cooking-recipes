@@ -31,7 +31,7 @@
 \*   なし
 \*
 \* 検査
-\*   実行方法  java -cp tla2tools.jar tlc2.TLC -config RecipeLifecycle.cfg RecipeLifecycle.tla
+\*   実行方法  java -cp ~/.local/share/tlaplus/tla2tools.jar tlc2.TLC -config RecipeLifecycle.cfg RecipeLifecycle.tla
 \*   範囲      記録2件、対応サイトのURL2つ、ほかのURL1つ。操作の回数と順番には上限を設けない。INVARIANTS の条件は、記録3件、対応サイトのURL1つ、ほかのURL1つでも確かめた。
 \*   結果      2027-01-02、TLC 1.7.4。設定ファイルに挙げた条件をすべて満たした（30,880状態）。仕様を13通りに壊すと、どれも対応する条件の違反として見つかった。
 

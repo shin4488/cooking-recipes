@@ -56,9 +56,7 @@ public final class RecipeRepository {
             throw RecipeRepositoryError.duplicate(duplicate)
         }
         try deleteExpiredTrash(of: url, in: context, now: now)
-        var first = FetchDescriptor<RecipeRecord>(sortBy: [SortDescriptor(\.sortKey)])
-        first.fetchLimit = 1
-        let minimum = try context.fetch(first).first?.sortKey
+        let minimum = try minimumSortKey(in: context)
         let recipe = RecipeEditing.newRecipe(url: url, title: title, tags: tags, sortKey: SortOrder.keyForNewItem(currentMinimum: minimum), now: now)
         context.insert(RecipeRecord(recipe))
         try context.save()
@@ -79,26 +77,42 @@ public final class RecipeRepository {
         return recipe
     }
 
-    /// 上下の記録の間に移す。間が詰まっていれば全体の並び順を振り直す
+    /// 画面で上に見えている記録の直後に移す。上に見えている記録がなければ、下に見えている記録の直前に移す。
+    /// 検索で隠れている記録とごみ箱の記録は、動かさない記録どうしの上下を保つ。間が詰まっていれば、ごみ箱も含めて並び順を振り直す
     public func move(id: UUID, above: UUID?, below: UUID?) throws {
         let context = container.makeContext()
         guard let record = try context.recipeRecord(id) else { throw RecipeRepositoryError.notFound }
-        let aboveKey = try above.flatMap { try context.recipeRecord($0)?.sortKey }
-        let belowKey = try below.flatMap { try context.recipeRecord($0)?.sortKey }
+        var ordered = try allRecords(in: context).filter { $0.id != id }
+        let index = above.flatMap { above in ordered.firstIndex { $0.id == above }.map { $0 + 1 } }
+            ?? below.flatMap { below in ordered.firstIndex { $0.id == below } }
+            ?? ordered.endIndex
+        let aboveKey = index > 0 ? ordered[index - 1].sortKey : nil
+        let belowKey = index < ordered.count ? ordered[index].sortKey : nil
         if let key = SortOrder.keyBetween(above: aboveKey, below: belowKey) {
             record.sortKey = key
         } else {
-            var ordered = try context.fetch(FetchDescriptor(sortBy: RecipeRecord.listOrder))
-            ordered.removeAll { $0.id == id }
-            let index = below.flatMap { below in ordered.firstIndex { $0.id == below } }
-                ?? above.flatMap { above in ordered.firstIndex { $0.id == above }.map { $0 + 1 } }
-                ?? ordered.endIndex
             ordered.insert(record, at: index)
             for (offset, item) in ordered.enumerated() {
                 item.sortKey = Double(offset)
             }
         }
         try context.save()
+    }
+
+    /// 一覧とごみ箱の記録を、並び順に並べたもの
+    private func allRecords(in context: ModelContext) throws -> [any RecipeFields] {
+        let listed: [any RecipeFields] = try context.fetch(FetchDescriptor<RecipeRecord>())
+        let trashed: [any RecipeFields] = try context.fetch(FetchDescriptor<TrashedRecipeRecord>())
+        return (listed + trashed).sorted { ($0.sortKey, $1.createdAt) < ($1.sortKey, $0.createdAt) }
+    }
+
+    /// 一覧とごみ箱の記録の、並び順の値の最小値。ごみ箱も含めるのは、新しい記録を、後から戻す記録よりも上に入れるため
+    private func minimumSortKey(in context: ModelContext) throws -> Double? {
+        var listed = FetchDescriptor<RecipeRecord>(sortBy: [SortDescriptor(\.sortKey)])
+        listed.fetchLimit = 1
+        var trashed = FetchDescriptor<TrashedRecipeRecord>(sortBy: [SortDescriptor(\.sortKey)])
+        trashed.fetchLimit = 1
+        return try [context.fetch(listed).first?.sortKey, context.fetch(trashed).first?.sortKey].compactMap(\.self).min()
     }
 
     // MARK: - ごみ箱

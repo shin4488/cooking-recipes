@@ -94,6 +94,8 @@ final class RecipeStore {
         guard let first = source.first, list.indices.contains(first) else { return }
         let moved = list[first]
         list.move(fromOffsets: source, toOffset: destination)
+        // 元の場所に戻したときは、検索で隠れている記録との上下も変えない
+        guard list != search.results else { return }
         guard let index = list.firstIndex(of: moved) else { return }
         let above = index > 0 ? list[index - 1].id : nil
         let below = index < list.count - 1 ? list[index + 1].id : nil
@@ -173,12 +175,17 @@ final class RecipeStore {
             try repository.deletePermanently(id: trashed.id)
             analytics.log(.recipeDeletedPermanently)
             reload()
+        } catch RecipeRepositoryError.notFound {
+            // 確認を開いている間に30日を過ぎて消えた記録は、もうないため、失敗として案内しない
+            reload()
         } catch {
             toasts.show("削除できませんでした")
         }
     }
 
     func emptyTrash() {
+        // 確認を開いている間に30日を過ぎて全件が消えていれば、削除するものがない
+        guard !trash.isEmpty else { return }
         do {
             // 画面を開いている間に30日を過ぎた記録があっても、確認で示した件数と同じ件数を案内する
             let count = trash.count
