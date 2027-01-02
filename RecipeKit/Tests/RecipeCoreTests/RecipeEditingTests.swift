@@ -169,26 +169,20 @@ struct OrderAndTrashTests {
         #expect(TrashPolicy.daysRemaining(deletedAt: deleted, now: deleted.addingTimeInterval(thirtyDays)) == 0)
     }
 
-    @Test("同じURLの再取得は24時間あけ、拒否したサイトはサイトが指定した待ち時間が長ければそれに従う")
-    func throttle() {
-        let attempt = Date(timeIntervalSince1970: 0)
+    @Test("拒否したサイトへの取得は24時間止め、サイトが指定した待ち時間のほうが長ければそれに従う")
+    func pauseEnd() {
+        let refused = Date(timeIntervalSince1970: 0)
         let day: TimeInterval = 24 * 60 * 60
-        #expect(TitleFetchThrottle.canAttempt(lastAttempt: nil, now: attempt))
-        #expect(!TitleFetchThrottle.canAttempt(lastAttempt: attempt, now: attempt.addingTimeInterval(day - 1)))
-        #expect(TitleFetchThrottle.canAttempt(lastAttempt: attempt, now: attempt.addingTimeInterval(day)))
-        #expect(TitleFetchThrottle.pauseEnd(refusedAt: attempt, retryAfter: 60) == attempt.addingTimeInterval(day))
-        #expect(TitleFetchThrottle.pauseEnd(refusedAt: attempt, retryAfter: 2 * day) == attempt.addingTimeInterval(2 * day))
+        #expect(TitleFetchThrottle.pauseEnd(refusedAt: refused, retryAfter: nil) == refused.addingTimeInterval(day))
+        #expect(TitleFetchThrottle.pauseEnd(refusedAt: refused, retryAfter: 60) == refused.addingTimeInterval(day))
+        #expect(TitleFetchThrottle.pauseEnd(refusedAt: refused, retryAfter: 2 * day) == refused.addingTimeInterval(2 * day))
     }
 
-    @Test("拒否したサイトへの取得を止めている間と、同じURLを24時間以内に試した場合は取得しない。止める期限の日時になったら再開する")
-    func canFetch() {
+    @Test("止める期限の日時になったら、拒否したサイトへの取得を再開する")
+    func isPaused() {
         let now = Date(timeIntervalSince1970: 100_000)
-        let day: TimeInterval = 24 * 60 * 60
-        #expect(TitleFetchThrottle.canFetch(pausedUntil: nil, lastAttempt: nil, now: now))
-        #expect(!TitleFetchThrottle.canFetch(pausedUntil: now.addingTimeInterval(1), lastAttempt: nil, now: now))
-        #expect(TitleFetchThrottle.canFetch(pausedUntil: now, lastAttempt: nil, now: now))
-        #expect(!TitleFetchThrottle.canFetch(pausedUntil: nil, lastAttempt: now.addingTimeInterval(-day + 1), now: now))
-        #expect(TitleFetchThrottle.canFetch(pausedUntil: now.addingTimeInterval(-1), lastAttempt: now.addingTimeInterval(-day), now: now))
-        #expect(!TitleFetchThrottle.canFetch(pausedUntil: now.addingTimeInterval(1), lastAttempt: now.addingTimeInterval(-day), now: now))
+        #expect(!TitleFetchThrottle.isPaused(until: nil, now: now))
+        #expect(TitleFetchThrottle.isPaused(until: now.addingTimeInterval(1), now: now))
+        #expect(!TitleFetchThrottle.isPaused(until: now, now: now))
     }
 }

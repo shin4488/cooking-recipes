@@ -10,6 +10,7 @@ struct RecipeRepositoryTests {
     private let container: ModelContainer
     private let repository: RecipeRepository
     private let now = Date(timeIntervalSince1970: 1_700_000_000)
+    private let day: TimeInterval = 24 * 60 * 60
 
     init() throws {
         container = try RecipeContainer.inMemory()
@@ -57,11 +58,11 @@ struct RecipeRepositoryTests {
         #expect(listed == added)
 
         try repository.moveToTrash(id: added.id, now: now.addingTimeInterval(5))
-        let trashed = try #require(try repository.trashedRecipes().first)
+        let trashed = try #require(try repository.trashedRecipes(now: now).first)
         #expect(trashed.recipe == added)
         #expect(trashed.deletedAt == now.addingTimeInterval(5))
 
-        #expect(try repository.restore(id: added.id) == added)
+        #expect(try repository.restore(id: added.id, now: now) == added)
         #expect(try repository.recipes() == [added])
     }
 
@@ -90,7 +91,7 @@ struct RecipeRepositoryTests {
         let listed = try #require(try repository.recipes().first)
         #expect(listed.titleSource == .none)
         #expect(listed.titleFetchState == .notFetched)
-        let trashed = try #require(try repository.trashedRecipes().first)
+        let trashed = try #require(try repository.trashedRecipes(now: now).first)
         #expect(trashed.recipe.titleSource == .none)
         #expect(trashed.recipe.titleFetchState == .notFetched)
     }
@@ -129,11 +130,11 @@ struct RecipeRepositoryTests {
         let second = makeRecipe(url: url, createdAt: now)
         try insert(second)
         try repository.moveToTrash(id: second.id, now: now.addingTimeInterval(2))
-        #expect(try repository.duplicate(of: url) == .trashed(TrashedRecipe(recipe: second, deletedAt: now.addingTimeInterval(2))))
+        #expect(try repository.duplicate(of: url, now: now) == .trashed(TrashedRecipe(recipe: second, deletedAt: now.addingTimeInterval(2))))
 
         let third = makeRecipe(url: url, createdAt: now)
         try insert(third)
-        #expect(try repository.duplicate(of: url) == .active(third))
+        #expect(try repository.duplicate(of: url, now: now) == .active(third))
     }
 
     @Test("URLを編集して別の記録と同じになる場合は保存しない。自分自身との一致は重複にしない")
@@ -154,12 +155,12 @@ struct RecipeRepositoryTests {
         let c = try repository.add(url: "https://example.com/c", title: .manual("C"), tags: [], now: now.addingTimeInterval(2))
         try repository.moveToTrash(id: b.id, now: now.addingTimeInterval(10))
         #expect(try repository.recipes().map(\.id) == [c.id, a.id])
-        #expect(try repository.trashedRecipes().map(\.id) == [b.id])
-        #expect(try repository.trashedRecipes().first?.deletedAt == now.addingTimeInterval(10))
+        #expect(try repository.trashedRecipes(now: now).map(\.id) == [b.id])
+        #expect(try repository.trashedRecipes(now: now).first?.deletedAt == now.addingTimeInterval(10))
 
-        try repository.restore(id: b.id)
+        try repository.restore(id: b.id, now: now)
         #expect(try repository.recipes().map(\.id) == [c.id, b.id, a.id])
-        #expect(try repository.trashedRecipes().isEmpty)
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
     @Test("ごみ箱は削除が新しい順に並べる")
@@ -170,7 +171,7 @@ struct RecipeRepositoryTests {
         try repository.moveToTrash(id: recipes[1].id, now: now.addingTimeInterval(1))
         try repository.moveToTrash(id: recipes[0].id, now: now.addingTimeInterval(3))
         try repository.moveToTrash(id: recipes[2].id, now: now.addingTimeInterval(2))
-        #expect(try repository.trashedRecipes().map(\.id) == [recipes[0].id, recipes[2].id, recipes[1].id])
+        #expect(try repository.trashedRecipes(now: now).map(\.id) == [recipes[0].id, recipes[2].id, recipes[1].id])
     }
 
     @Test("一覧に同じURLの記録があれば、ごみ箱から戻さない")
@@ -183,9 +184,9 @@ struct RecipeRepositoryTests {
         context.insert(RecipeRecord(concurrent))
         try context.save()
         #expect(throws: RecipeRepositoryError.duplicate(.active(concurrent))) {
-            try repository.restore(id: original.id)
+            try repository.restore(id: original.id, now: now)
         }
-        #expect(try repository.trashedRecipes().count == 1)
+        #expect(try repository.trashedRecipes(now: now).count == 1)
     }
 
     @Test("ごみ箱は削除日時から30日を過ぎた記録だけを完全に削除する")
@@ -196,7 +197,68 @@ struct RecipeRepositoryTests {
         try repository.moveToTrash(id: recent.id, now: now.addingTimeInterval(24 * 60 * 60))
         let removed = try repository.purgeExpiredTrash(now: now.addingTimeInterval(30 * 24 * 60 * 60))
         #expect(removed == 1)
-        #expect(try repository.trashedRecipes().map(\.id) == [recent.id])
+        #expect(try repository.trashedRecipes(now: now).map(\.id) == [recent.id])
+    }
+
+    @Test("削除日時から30日を過ぎた記録は、消す処理の前でも、ごみ箱に表示せず、戻せない")
+    func expiredIsGone() throws {
+        let recipe = try repository.add(url: "https://example.com/a", title: .manual("肉じゃが"), tags: [], now: now)
+        try repository.moveToTrash(id: recipe.id, now: now)
+        #expect(try repository.trashedRecipes(now: now.addingTimeInterval(30 * day - 1)).map(\.id) == [recipe.id])
+
+        let expired = now.addingTimeInterval(30 * day)
+        #expect(try repository.trashedRecipes(now: expired).isEmpty)
+        #expect(throws: RecipeRepositoryError.notFound) {
+            try repository.restore(id: recipe.id, now: expired)
+        }
+        #expect(try repository.recipes().isEmpty)
+    }
+
+    @Test("削除日時から30日になる直前までは戻せる")
+    func restoreJustBeforeExpiry() throws {
+        let recipe = try repository.add(url: "https://example.com/a", title: .manual("肉じゃが"), tags: [], now: now)
+        try repository.moveToTrash(id: recipe.id, now: now)
+        #expect(try repository.restore(id: recipe.id, now: now.addingTimeInterval(30 * day - 1)) == recipe)
+    }
+
+    @Test("ごみ箱に同じURLがあっても、削除日時から30日を過ぎていれば新しく登録でき、古い記録は残らない")
+    func addReplacesExpired() throws {
+        let url = "https://example.com/a"
+        let old = try repository.add(url: url, title: .manual("古いタイトル"), tags: ["主菜"], now: now)
+        try repository.moveToTrash(id: old.id, now: now)
+        #expect(throws: RecipeRepositoryError.duplicate(.trashed(TrashedRecipe(recipe: old, deletedAt: now)))) {
+            try repository.add(url: url, title: .manual("新しいタイトル"), tags: [], now: now.addingTimeInterval(30 * day - 1))
+        }
+
+        let added = try repository.add(url: "https://EXAMPLE.com:443/a", title: .manual("新しいタイトル"), tags: ["副菜"], now: now.addingTimeInterval(30 * day))
+        #expect(added.id != old.id)
+        #expect(try repository.recipes() == [added])
+        // 期限の前の日時で読んでも見つからず、保存先から消えている
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
+    }
+
+    @Test("URLの編集でも、削除日時から30日を過ぎた同じURLの記録は妨げにならず、残らない。ほかのURLの記録は消さない")
+    func updateReplacesExpired() throws {
+        let old = try repository.add(url: "https://example.com/a", title: .none, tags: [], now: now)
+        let other = try repository.add(url: "https://example.com/other", title: .none, tags: [], now: now)
+        let recipe = try repository.add(url: "https://example.com/b", title: .manual("肉じゃが"), tags: [], now: now)
+        try repository.moveToTrash(id: old.id, now: now)
+        try repository.moveToTrash(id: other.id, now: now)
+
+        let updated = try repository.update(id: recipe.id, url: "https://example.com/a", title: .unchanged, tags: [], now: now.addingTimeInterval(30 * day))
+        #expect(updated.url == "https://example.com/a")
+        #expect(try repository.recipes() == [updated])
+        #expect(try repository.trashedRecipes(now: now).map(\.id) == [other.id])
+    }
+
+    @Test("全件消去は、削除日時から30日を過ぎた記録も消し、件数には含めない")
+    func emptyTrashWithExpired() throws {
+        let old = try repository.add(url: "https://example.com/old", title: .none, tags: [], now: now)
+        let recent = try repository.add(url: "https://example.com/recent", title: .none, tags: [], now: now)
+        try repository.moveToTrash(id: old.id, now: now)
+        try repository.moveToTrash(id: recent.id, now: now.addingTimeInterval(day))
+        #expect(try repository.emptyTrash(now: now.addingTimeInterval(30 * day)) == 1)
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
     @Test("完全削除・全件消去は件数を返す")
@@ -205,10 +267,10 @@ struct RecipeRepositoryTests {
             let recipe = try repository.add(url: "https://example.com/\(index)", title: .none, tags: [], now: now)
             try repository.moveToTrash(id: recipe.id, now: now)
         }
-        let first = try #require(try repository.trashedRecipes().first)
+        let first = try #require(try repository.trashedRecipes(now: now).first)
         try repository.deletePermanently(id: first.id)
-        #expect(try repository.emptyTrash() == 2)
-        #expect(try repository.trashedRecipes().isEmpty)
+        #expect(try repository.emptyTrash(now: now) == 2)
+        #expect(try repository.trashedRecipes(now: now).isEmpty)
     }
 
     @Test("並べ替えた順序を保存する。間が詰まっても全体を振り直して順序を保つ")

@@ -152,12 +152,18 @@ final class RecipeStore {
 
     func restore(_ trashed: TrashedRecipe) -> RecipeRestoreResult {
         let result = RecipeRestoreResult { try repository.restore(id: trashed.id) }
-        if case .restored = result {
+        switch result {
+        case .restored:
             analytics.log(.recipeRestored)
             reload()
             toasts.show("一覧に戻しました")
             // タイトルの取得を待つままごみ箱へ移した記録を、戻したときに取得する
             titleFetch.start()
+        case .failed:
+            // 画面を開いている間に30日を過ぎた記録を、ごみ箱の画面から消す
+            reload()
+        case .duplicate:
+            break
         }
         return result
     }

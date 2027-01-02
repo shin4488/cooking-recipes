@@ -48,10 +48,8 @@ final class TitleFetchCoordinator {
 
     private func fetch(_ recipe: Recipe) async {
         switch repository.begin(recipe) {
-        case .notNeeded:
+        case .notStarted:
             return
-        case .skipped:
-            onChange()
         case .fetch(let fetching, let site):
             onChange()
             // 取得中に裏へ回っても、通信と保存を終えられるようにする
