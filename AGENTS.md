@@ -1,6 +1,6 @@
 # 開発ガイド
 
-レシピのURLを端末内に保存する iPhone アプリ「レシピぽけっと」。仕様は `docs/specifications/`（記録の登録・編集・削除・復元と、タイトルを自動取得する時期は `docs/formal-spec/`）、動かし方と構成は [README](README.md) を読む。
+レシピのURLを端末内に保存する iPhone アプリ「レシピぽけっと」。仕様は `docs/specifications/`（記録の登録・編集・削除・復元、タイトルを自動取得する時期、一覧の並び順は `docs/formal-spec/`）、動かし方と構成は [README](README.md) を読む。
 
 ## 守ること
 
@@ -13,7 +13,7 @@
 
 ## 検証
 
-- `docs/formal-spec/` の仕様ファイルを変えたら、ファイルの先頭に書いた方法で検査し直す。
+- `docs/formal-spec/` の仕様ファイルを変えたら、ファイルの先頭に書いた方法で検査し直す。検査ツールは `~/.local/share/tlaplus/tla2tools.jar` に置いたものを使い、なければ[公式リリース](https://github.com/tlaplus/tlaplus/releases/tag/v1.7.4)から同じ場所に置く。
 - RecipeKit を変えたら `swift test --package-path RecipeKit` を実行する。
 - アプリ・共有拡張・プロジェクトの設定を変えたら、README の `xcodebuild test` を実行し、シミュレータで変えた画面を確かめる。
 - CI（`.github/workflows/ci.yml`）は RecipeKit のテスト、アプリのビルド、Web ページを作るプログラム（`web/generator/main.swift`）の型検査を行う。

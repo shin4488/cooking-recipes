@@ -290,6 +290,69 @@ struct RecipeRepositoryTests {
         #expect(try repository.recipes().map(\.id) == [c.id, a.id, b.id])
     }
 
+    /// 一覧の表示順が names のとおりになるように登録する
+    private func addInOrder(_ names: [String]) throws -> [String: UUID] {
+        var ids: [String: UUID] = [:]
+        for (offset, name) in names.reversed().enumerated() {
+            let recipe = try repository.add(
+                url: "https://example.com/\(name)", title: .manual(name), tags: [], now: now.addingTimeInterval(Double(offset))
+            )
+            ids[name] = recipe.id
+        }
+        return ids
+    }
+
+    private func listedNames() throws -> [String?] {
+        try repository.recipes().map(\.title)
+    }
+
+    @Test("検索結果の中で並べ替えると、すぐ上に見えている記録の直後に入る", arguments: 1...3)
+    func reorderAmongHidden(hiddenCount: Int) throws {
+        let hidden = (1...hiddenCount).map { "隠れ\($0)" }
+        let ids = try addInOrder(["上"] + hidden + ["下", "動かす"])
+        try repository.move(id: #require(ids["動かす"]), above: ids["上"], below: ids["下"])
+        #expect(try listedNames() == ["上", "動かす"] + hidden + ["下"])
+    }
+
+    @Test("検索結果の一番上へ動かすと、すぐ下に見えている記録の直前に入る")
+    func reorderToTopAmongHidden() throws {
+        let ids = try addInOrder(["隠れ1", "隠れ2", "下", "動かす"])
+        try repository.move(id: #require(ids["動かす"]), above: nil, below: ids["下"])
+        #expect(try listedNames() == ["隠れ1", "隠れ2", "動かす", "下"])
+    }
+
+    @Test("検索結果の一番下へ動かすと、すぐ上に見えている記録の直後に入る")
+    func reorderToBottomAmongHidden() throws {
+        let ids = try addInOrder(["動かす", "上", "隠れ1", "隠れ2"])
+        try repository.move(id: #require(ids["動かす"]), above: ids["上"], below: nil)
+        #expect(try listedNames() == ["上", "動かす", "隠れ1", "隠れ2"])
+    }
+
+    @Test("並べ替えで全体を振り直しても、ごみ箱の記録は元の位置に戻る")
+    func restoreAfterRenumbering() throws {
+        let ids = try addInOrder(["A", "B", "C", "D"])
+        let (b, c, d) = try (#require(ids["B"]), #require(ids["C"]), #require(ids["D"]))
+        try repository.moveToTrash(id: c, now: now)
+        for _ in 0..<80 {
+            try repository.move(id: d, above: ids["A"], below: b)
+            try repository.move(id: b, above: ids["A"], below: d)
+        }
+        try repository.restore(id: c, now: now)
+        // B と C の上下は、並べ替える前と変わらない。D は、ごみ箱の C よりも上へ動かした
+        #expect(try listedNames() == ["A", "B", "D", "C"])
+    }
+
+    @Test("新しく登録した記録は、後からごみ箱から戻した記録よりも上に入る", arguments: 1...3)
+    func newRecordStaysAboveRestored(trashedCount: Int) throws {
+        let names = ["A", "B", "C", "D"]
+        let ids = try addInOrder(names)
+        let trashed = try names.prefix(trashedCount).map { try #require(ids[$0]) }
+        for id in trashed { try repository.moveToTrash(id: id, now: now) }
+        try repository.add(url: "https://example.com/new", title: .manual("新規"), tags: [], now: now.addingTimeInterval(100))
+        for id in trashed { try repository.restore(id: id, now: now) }
+        #expect(try listedNames() == ["新規"] + names)
+    }
+
     @Test("タグの候補には一覧の記録のタグだけを含める")
     func savedTags() throws {
         try repository.add(url: "https://example.com/a", title: .none, tags: ["主菜", "鶏肉"], now: now)
